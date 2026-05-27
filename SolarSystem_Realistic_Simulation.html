@@ -28,7 +28,7 @@
         canvas { display: block; }
     </style>
 </head>
-<body>
+<body id="scene-container">
     <div id="info-panel">
         <div id="time-display">Time: 0 AD</div>
         <label for="time-slider">Simulation Time:</label>
@@ -37,9 +37,8 @@
 
     <script type="module">
         // --- CONFIGURATION ---
-        // Scale factor for visual size (adjust as needed)
         const SCALE_FACTOR = 1e10; 
-        // Orbital period multipliers (simplified relative to Earth's year)
+        // Orbital periods (in arbitrary time units)
         const ORBITAL_PERIODS = {
             mercury: 0.24,
             venus: 0.62,
@@ -50,9 +49,21 @@
             uranus: 84.01,
             neptune: 164.79,
         };
-        // Texture URLs (fetched from https://www.solarsystemscope.com/textures/)
+        // Moon parameters (Planet name, Moon name, Orbital Radius from planet, Orbital Period)
+        const MOON_CONFIG = {
+            earth: [
+                { name: 'Moon', radius: 1 * SCALE_FACTOR, period: 0.03, distance: 30 * SCALE_FACTOR }
+            ],
+            jupiter: [
+                { name: 'Io', radius: 1.5 * SCALE_FACTOR, period: 0.42, distance: 50 * SCALE_FACTOR },
+                { name: 'Europa', radius: 1.3 * SCALE_FACTOR, period: 1.8, distance: 80 * SCALE_FACTOR },
+            ]
+            // Add more moons here
+        };
+
+        // Texture URLs
         const TEXTURE_URLS = {
-            sun: 'https://www.solarsystemscope.com/textures/download/2k_sun.jpg', // Placeholder for gas ball effect
+            sun: 'https://www.solarsystemscope.com/textures/download/2k_sun.jpg',
             mercury: 'https://www.solarsystemscope.com/textures/download/2k_mercury.jpg',
             venus: 'https://www.solarsystemscope.com/textures/download/2k_venus_surface.jpg',
             earth: 'https://www.solarsystemscope.com/textures/download/2k_earth_daymap.jpg',
@@ -61,7 +72,7 @@
             saturn: 'https://www.solarsystemscope.com/textures/download/2k_saturn.jpg',
             uranus: 'https://www.solarsystemscope.com/textures/download/2k_uranus.jpg',
             neptune: 'https://www.solarsystemscope.com/textures/download/2k_neptune.jpg',
-            // NOTE: Moon textures are omitted for basic functionality but can be added here.
+            moon: 'https://www.solarsystemscope.com/textures/download/2k_moon.jpg',
         };
 
         // --- THREE.JS SETUP ---
@@ -70,11 +81,10 @@
 
         let scene, camera, renderer, controls;
         const PLANETS = {};
-        const SUN_CONFIG = {
-            radius: 10 * SCALE_FACTOR, // Sun is much larger
-            color: 0xffcc00,
-            isLight: true,
-        };
+        const MOONS = {};
+        const ORBIT_TRAILS = {}; // Stores THREE.Line objects for orbits
+        let currentTime = 0; 
+        let simulationSpeed = 0.001; 
 
         // --- INITIALIZATION ---
         function init() {
@@ -84,7 +94,7 @@
 
             // Camera setup
             camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 10000);
-            camera.position.set(0, 100 * SCALE_FACTOR, 150 * SCALE_FACTOR);
+            camera.position.set(0, 150 * SCALE_FACTOR, 250 * SCALE_FACTOR);
 
             // Renderer setup
             renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -98,35 +108,36 @@
             sunLight.position.set(0, 0, 0);
             scene.add(sunLight);
 
-            // Controls
+            // Controls (handles navigation/zoom)
             controls = new OrbitControls(camera, renderer.domElement);
             controls.enableDamping = true;
             controls.dampingFactor = 0.05;
-            controls.minDistance = 20 * SCALE_FACTOR;
+            controls.minDistance = 10 * SCALE_FACTOR;
+            controls.maxDistance = 500 * SCALE_FACTOR; // Limit zoom out
 
             // Create Sun
             createSun();
 
-            // Create Planets
-            createPlanets();
+            // Create Planets and Moons
+            createPlanetsAndMoons();
 
             // Event Listeners
             window.addEventListener('resize', onWindowResize, false);
-            document.getElementById('time-slider').addEventListener('input', updateSimulationTime);
+            document.getElementById('time-slider').addEventListener('input', handleTimeSliderChange);
 
             animate();
         }
 
         function createSun() {
             // Sun as a bright, emissive sphere (Gas Ball emulation)
-            const geometry = new THREE.SphereGeometry(SUN_CONFIG.radius, 32, 32);
+            const geometry = new THREE.SphereGeometry(10 * SCALE_FACTOR, 32, 32);
             const material = new THREE.MeshBasicMaterial({ color: 0xffa500, emissive: 0xffa500, emissiveIntensity: 1.5 });
             const sun = new THREE.Mesh(geometry, material);
             sun.name = 'Sun';
             scene.add(sun);
         }
 
-        function createPlanets() {
+        function createPlanetsAndMoons() {
             const planetNames = ['mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune'];
             const initialDistances = {
                 mercury: 30 * SCALE_FACTOR,
@@ -140,84 +151,172 @@
             };
 
             planetNames.forEach(name => {
-                const radius = 5 * SCALE_FACTOR * (name === 'jupiter' ? 10 : 1); // Scale size
-                const textureLoader = new THREE.TextureLoader();
+                const radius = 5 * SCALE_FACTOR * (name === 'jupiter' ? 10 : 1); 
                 
-                // Load texture
+                // --- Planet Setup ---
+                const textureLoader = new THREE.TextureLoader();
                 textureLoader.load(TEXTURE_URLS[name], (texture) => {
                     const geometry = new THREE.SphereGeometry(radius, 32, 32);
                     const material = new THREE.MeshStandardMaterial({ map: texture });
                     const planet = new THREE.Mesh(geometry, material);
                     planet.name = name.charAt(0).toUpperCase() + name.slice(1);
                     
-                    // Store orbit data and initial position
+                    // Store orbit data
                     planet.userData = {
                         orbitalRadius: initialDistances[name],
                         orbitalPeriod: ORBITAL_PERIODS[name],
-                        angle: Math.random() * Math.PI * 2, // Start at random phase
-                        isPlanet: true
+                        angle: Math.random() * Math.PI * 2, 
+                        isPlanet: true,
+                        // Trail data
+                        trailPoints: [],
+                        trailLine: new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xcccccc })),
                     };
                     
-                    // Initial placement
-                    planet.position.x = initialDistances[name];
+                    // Add trail line to planet mesh (or scene, but we'll manage it in the loop)
                     scene.add(planet);
                     PLANETS[name] = planet;
-                }, 
-                // Loading progress callback (optional)
-                undefined, 
-                // Error callback (optional)
-                (err) => { console.error(`Failed to load texture for ${name}:`, err); }
+                    ORBIT_TRAILS[name] = planet.userData.trailLine;
+
+                    // Add planet orbit trail (circular path)
+                    const orbitGeometry = new THREE.RingGeometry(initialDistances[name] - 0.1, initialDistances[name] + 0.1, 128);
+                    const orbitMaterial = new THREE.MeshBasicMaterial({ color: 0x333333, side: THREE.DoubleSide });
+                    const orbitMesh = new THREE.Mesh(orbitGeometry, orbitMaterial);
+                    orbitMesh.rotation.x = Math.PI / 2;
+                    scene.add(orbitMesh);
+
+                    // --- Moon Setup ---
+                    const moons = MOON_CONFIG[name] || [];
+                    moons.forEach(moonData => {
+                        const moonTexture = TEXTURE_URLS.moon;
+                        textureLoader.load(moonTexture, (moonTexture) => {
+                            const moonGeometry = new THREE.SphereGeometry(moonData.radius, 16, 16);
+                            const moonMaterial = new THREE.MeshStandardMaterial({ map: moonTexture });
+                            const moon = new THREE.Mesh(moonGeometry, moonMaterial);
+                            moon.name = moonData.name;
+
+                            // Store moon data
+                            moon.userData = {
+                                planet: planet,
+                                orbitalRadius: moonData.distance,
+                                orbitalPeriod: moonData.period,
+                                angle: Math.random() * Math.PI * 2,
+                                isMoon: true,
+                                trailPoints: [],
+                                trailLine: new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x999999 })),
+                            };
+                            
+                            // Initial placement (relative to planet)
+                            moon.position.x = moonData.distance;
+                            planet.add(moon); // Attach moon to planet
+                            MOONS[name] = MOONS[name] || [];
+                            MOONS[name].push(moon);
+                            ORBIT_TRAILS[moon.name] = moon.userData.trailLine;
+
+                            // Add moon orbit trail (relative to planet)
+                            const moonOrbitGeometry = new THREE.RingGeometry(moonData.distance - 0.1, moonData.distance + 0.1, 64);
+                            const moonOrbitMaterial = new THREE.MeshBasicMaterial({ color: 0x111111, side: THREE.DoubleSide });
+                            const moonOrbitMesh = new THREE.Mesh(moonOrbitGeometry, moonOrbitMaterial);
+                            moonOrbitMesh.rotation.x = Math.PI / 2;
+                            planet.add(moonOrbitMesh);
+                        }, undefined, (err) => { console.error(`Failed to load moon texture for ${name}:`, err); });
+                    });
+
+                }, undefined, (err) => { console.error(`Failed to load texture for ${name}:`, err); });
             });
         }
 
         // --- SIMULATION LOGIC ---
-        let currentTime = 0; // Represents time in arbitrary units
-        let simulationSpeed = 0.001; // Speed of time progression
-
-        function updateSimulationTime(event) {
+        function handleTimeSliderChange(event) {
             // Map slider value (0-50000) to a time unit
             currentTime = parseFloat(event.target.value) / 1000; 
             updatePlanetPositions(currentTime);
+            updateMoonPositions(currentTime);
             updateTimeDisplay(currentTime);
         }
 
         function updateTimeDisplay(time) {
-            // Simple conversion for display purposes
             const years = Math.floor(time / 365.25);
             document.getElementById('time-display').textContent = `Time: ${years} AD`;
         }
 
+        // Updates planet positions and draws their orbit trails
         function updatePlanetPositions(time) {
             Object.keys(PLANETS).forEach(name => {
                 const planet = PLANETS[name];
                 const data = planet.userData;
                 
-                // Calculate new angle based on time and orbital period
-                // The formula is: angle = initial_angle + (time / orbital_period)
+                // 1. Update Angle
                 data.angle = (data.angle + (time * data.orbitalPeriod * simulationSpeed)) % (Math.PI * 2);
                 
-                // Calculate new position using polar coordinates
+                // 2. Calculate new position
                 const x = data.orbitalRadius * Math.cos(data.angle);
                 const z = data.orbitalRadius * Math.sin(data.angle);
-                
-                // Update the mesh position
                 planet.position.x = x;
                 planet.position.z = z;
+
+                // 3. Update Trail
+                updateTrail(planet, data.orbitalRadius, x, z);
             });
+        }
+
+        // Updates moon positions relative to their parent planet
+        function updateMoonPositions(time) {
+            Object.keys(MOONS).forEach(planetName => {
+                const planet = PLANETS[planetName];
+                const moons = MOONS[planetName] || [];
+
+                moons.forEach(moon => {
+                    const moonData = moon.userData;
+                    
+                    // Calculate moon's angle relative to the planet
+                    moonData.angle = (moonData.angle + (time * moonData.orbitalPeriod * simulationSpeed)) % (Math.PI * 2);
+                    
+                    // Calculate position relative to the planet's center
+                    const moonXRel = moonData.orbitalRadius * Math.cos(moonData.angle);
+                    const moonZRel = moonData.orbitalRadius * Math.sin(moonData.angle);
+
+                    // Set absolute position (Planet position + relative offset)
+                    moon.position.x = planet.position.x + moonXRel;
+                    moon.position.z = planet.position.z + moonZRel;
+
+                    // Update Moon Trail
+                    updateTrail(moon, moonData.orbitalRadius, moonXRel, moonZRel);
+                });
+            });
+        }
+
+        // Helper function to update and draw a trail
+        function updateTrail(mesh, radius, x, z) {
+            const data = mesh.userData;
+            
+            // Add new point
+            const newPoint = new THREE.Vector3(x, 0, z);
+            data.trailPoints.push(newPoint.clone());
+            
+            // Keep the trail length manageable (e.g., last 500 points)
+            if (data.trailPoints.length > 500) {
+                data.trailPoints.shift();
+            }
+
+            // Update the line geometry
+            const geometry = new THREE.BufferGeometry().setFromPoints(data.trailPoints);
+            mesh.userData.trailLine.geometry.setFromPoints(data.trailPoints);
+            mesh.userData.trailLine.geometry.attributes.position.needsUpdate = true;
         }
 
         // --- RENDER LOOP ---
         function animate() {
             requestAnimationFrame(animate);
 
-            // Update simulation time slightly every frame for smooth motion when slider is not moved
+            // Automatic time progression if slider is at default
             if (document.getElementById('time-slider').value === '0') {
                 currentTime += simulationSpeed;
                 updatePlanetPositions(currentTime);
+                updateMoonPositions(currentTime);
                 updateTimeDisplay(currentTime);
             }
 
-            controls.update(); // Required if controls.enableDamping is set
+            controls.update(); 
             renderer.render(scene, camera);
         }
 
@@ -231,5 +330,5 @@
         // Start the simulation
         init();
     </script>
-</body>
+</body >
 </html>
