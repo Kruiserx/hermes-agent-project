@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Realistic Solar System Simulation</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #000000; }
+        #info-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #ffffff;
+            font-family: sans-serif;
+            padding: 15px;
+            background: rgba(0, 0, 0, 0.6);
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+        }
+        #time-slider {
+            width: 300px;
+            margin-top: 10px;
+        }
+        #time-display {
+            font-size: 1.2em;
+            margin-bottom: 10px;
+        }
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+    <div id="info-panel">
+        <div id="time-display">Time: 0 AD</div>
+        <label for="time-slider">Simulation Time:</label>
+        <input type="range" id="time-slider" min="0" max="50000" value="0">
+    </div>
+
+    <script type="module">
+        // --- CONFIGURATION ---
+        // Scale factor for visual size (adjust as needed)
+        const SCALE_FACTOR = 1e10; 
+        // Orbital period multipliers (simplified relative to Earth's year)
+        const ORBITAL_PERIODS = {
+            mercury: 0.24,
+            venus: 0.62,
+            earth: 1.0,
+            mars: 1.88,
+            jupiter: 11.86,
+            saturn: 29.46,
+            uranus: 84.01,
+            neptune: 164.79,
+        };
+        // Texture URLs (fetched from https://www.solarsystemscope.com/textures/)
+        const TEXTURE_URLS = {
+            sun: 'https://www.solarsystemscope.com/textures/download/2k_sun.jpg', // Placeholder for gas ball effect
+            mercury: 'https://www.solarsystemscope.com/textures/download/2k_mercury.jpg',
+            venus: 'https://www.solarsystemscope.com/textures/download/2k_venus_surface.jpg',
+            earth: 'https://www.solarsystemscope.com/textures/download/2k_earth_daymap.jpg',
+            mars: 'https://www.solarsystemscope.com/textures/download/2k_mars.jpg',
+            jupiter: 'https://www.solarsystemscope.com/textures/download/2k_jupiter.jpg',
+            saturn: 'https://www.solarsystemscope.com/textures/download/2k_saturn.jpg',
+            uranus: 'https://www.solarsystemscope.com/textures/download/2k_uranus.jpg',
+            neptune: 'https://www.solarsystemscope.com/textures/download/2k_neptune.jpg',
+            // NOTE: Moon textures are omitted for basic functionality but can be added here.
+        };
+
+        // --- THREE.JS SETUP ---
+        import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+        import { OrbitControls } from 'https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js';
+
+        let scene, camera, renderer, controls;
+        const PLANETS = {};
+        const SUN_CONFIG = {
+            radius: 10 * SCALE_FACTOR, // Sun is much larger
+            color: 0xffcc00,
+            isLight: true,
+        };
+
+        // --- INITIALIZATION ---
+        function init() {
+            // Scene setup
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x000000);
+
+            // Camera setup
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 10000);
+            camera.position.set(0, 100 * SCALE_FACTOR, 150 * SCALE_FACTOR);
+
+            // Renderer setup
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            // Lighting
+            const ambientLight = new THREE.AmbientLight(0x333333);
+            scene.add(ambientLight);
+            const sunLight = new THREE.PointLight(0xffffff, 2, 0, 0);
+            sunLight.position.set(0, 0, 0);
+            scene.add(sunLight);
+
+            // Controls
+            controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.minDistance = 20 * SCALE_FACTOR;
+
+            // Create Sun
+            createSun();
+
+            // Create Planets
+            createPlanets();
+
+            // Event Listeners
+            window.addEventListener('resize', onWindowResize, false);
+            document.getElementById('time-slider').addEventListener('input', updateSimulationTime);
+
+            animate();
+        }
+
+        function createSun() {
+            // Sun as a bright, emissive sphere (Gas Ball emulation)
+            const geometry = new THREE.SphereGeometry(SUN_CONFIG.radius, 32, 32);
+            const material = new THREE.MeshBasicMaterial({ color: 0xffa500, emissive: 0xffa500, emissiveIntensity: 1.5 });
+            const sun = new THREE.Mesh(geometry, material);
+            sun.name = 'Sun';
+            scene.add(sun);
+        }
+
+        function createPlanets() {
+            const planetNames = ['mercury', 'venus', 'earth', 'mars', 'jupiter', 'saturn', 'uranus', 'neptune'];
+            const initialDistances = {
+                mercury: 30 * SCALE_FACTOR,
+                venus: 50 * SCALE_FACTOR,
+                earth: 70 * SCALE_FACTOR,
+                mars: 100 * SCALE_FACTOR,
+                jupiter: 180 * SCALE_FACTOR,
+                saturn: 250 * SCALE_FACTOR,
+                uranus: 320 * SCALE_FACTOR,
+                neptune: 380 * SCALE_FACTOR,
+            };
+
+            planetNames.forEach(name => {
+                const radius = 5 * SCALE_FACTOR * (name === 'jupiter' ? 10 : 1); // Scale size
+                const textureLoader = new THREE.TextureLoader();
+                
+                // Load texture
+                textureLoader.load(TEXTURE_URLS[name], (texture) => {
+                    const geometry = new THREE.SphereGeometry(radius, 32, 32);
+                    const material = new THREE.MeshStandardMaterial({ map: texture });
+                    const planet = new THREE.Mesh(geometry, material);
+                    planet.name = name.charAt(0).toUpperCase() + name.slice(1);
+                    
+                    // Store orbit data and initial position
+                    planet.userData = {
+                        orbitalRadius: initialDistances[name],
+                        orbitalPeriod: ORBITAL_PERIODS[name],
+                        angle: Math.random() * Math.PI * 2, // Start at random phase
+                        isPlanet: true
+                    };
+                    
+                    // Initial placement
+                    planet.position.x = initialDistances[name];
+                    scene.add(planet);
+                    PLANETS[name] = planet;
+                }, 
+                // Loading progress callback (optional)
+                undefined, 
+                // Error callback (optional)
+                (err) => { console.error(`Failed to load texture for ${name}:`, err); }
+            });
+        }
+
+        // --- SIMULATION LOGIC ---
+        let currentTime = 0; // Represents time in arbitrary units
+        let simulationSpeed = 0.001; // Speed of time progression
+
+        function updateSimulationTime(event) {
+            // Map slider value (0-50000) to a time unit
+            currentTime = parseFloat(event.target.value) / 1000; 
+            updatePlanetPositions(currentTime);
+            updateTimeDisplay(currentTime);
+        }
+
+        function updateTimeDisplay(time) {
+            // Simple conversion for display purposes
+            const years = Math.floor(time / 365.25);
+            document.getElementById('time-display').textContent = `Time: ${years} AD`;
+        }
+
+        function updatePlanetPositions(time) {
+            Object.keys(PLANETS).forEach(name => {
+                const planet = PLANETS[name];
+                const data = planet.userData;
+                
+                // Calculate new angle based on time and orbital period
+                // The formula is: angle = initial_angle + (time / orbital_period)
+                data.angle = (data.angle + (time * data.orbitalPeriod * simulationSpeed)) % (Math.PI * 2);
+                
+                // Calculate new position using polar coordinates
+                const x = data.orbitalRadius * Math.cos(data.angle);
+                const z = data.orbitalRadius * Math.sin(data.angle);
+                
+                // Update the mesh position
+                planet.position.x = x;
+                planet.position.z = z;
+            });
+        }
+
+        // --- RENDER LOOP ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Update simulation time slightly every frame for smooth motion when slider is not moved
+            if (document.getElementById('time-slider').value === '0') {
+                currentTime += simulationSpeed;
+                updatePlanetPositions(currentTime);
+                updateTimeDisplay(currentTime);
+            }
+
+            controls.update(); // Required if controls.enableDamping is set
+            renderer.render(scene, camera);
+        }
+
+        // --- UTILITIES ---
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // Start the simulation
+        init();
+    </script>
+</body>
+</html>
