@@ -73,7 +73,6 @@
         };
 
         // --- THREE.JS SETUP ---
-        // IMPORTANT: This import requires running the file via a local HTTP server.
         import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
         import { OrbitControls } from 'https://unpkg.com/three@0.160.0/examples/jsm/controls/OrbitControls.js';
 
@@ -245,13 +244,11 @@
                 moons.forEach(moon => {
                     const moonData = moon.userData;
                     
-                    // Moon orbit calculation relative to the parent planet
                     moonData.angle = (moonData.angle + (time * moonData.orbitalPeriod * simulationSpeed)) % (Math.PI * 2);
                     
                     const moonXRel = moonData.orbitalRadius * Math.cos(moonData.angle);
                     const moonZRel = moonData.orbitalRadius * Math.sin(moonData.angle);
 
-                    // Set absolute position (Planet position + relative offset)
                     moon.position.x = planet.position.x + moonXRel;
                     moon.position.z = planet.position.z + moonZRel;
 
@@ -270,7 +267,6 @@
                 data.trailPoints.shift();
             }
 
-            // Update the line geometry
             const geometry = new THREE.BufferGeometry().setFromPoints(data.trailPoints);
             mesh.userData.trailLine.geometry.setFromPoints(data.trailPoints);
             mesh.userData.trailLine.geometry.attributes.position.needsUpdate = true;
@@ -280,7 +276,6 @@
         function animate() {
             requestAnimationFrame(animate);
 
-            // Automatic time progression if slider is at default
             if (document.getElementById('time-slider').value === '0') {
                 currentTime += simulationSpeed;
                 updatePlanetPositions(currentTime);
@@ -301,5 +296,5 @@
 
         init();
     </script>
-</body>
+</body >
 </html>
